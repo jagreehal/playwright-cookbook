@@ -241,6 +241,7 @@ Mocking the network gets you most of the way to deterministic tests. The other s
 | Mocking after `page.goto()` | The first request already fired | Set routes before navigation |
 | Stringifying JSON manually | Easy to forget content-type, easy to typo | Use the `json:` shortcut |
 | Mocking response shape that diverges from production | Tests pass on a fictional API | Generate mock fixtures from real responses; review when API changes |
+| One shared fixture is the only evidence of a contract, reused by every tier | Shared fixtures stop drift *between* tiers, but can leave every tier agreeing on the same wrong protocol, with nothing failing when the real upstream changes | Keep one independent check against the real boundary (a tagged live smoke test, a provider-verified contract test, or a periodic re-record with review) sized to the risk |
 | `await page.waitForResponse(...)` *and* mocking the same call | Confusing: the waited response is the mock | Either mock or wait, not both |
 
 ## Cross-References
