@@ -12,7 +12,7 @@ description: >-
 
 `executable-stories-playwright` produces BDD-readable documentation from your real tests. You keep writing native Playwright `test()`. You add `story.init(testInfo)` and `given`/`when`/`then` markers. A reporter turns each run into living docs. No Cucumber, no `.feature` files, no parallel step-definition layer to keep in sync.
 
-The docs regenerate from the actual run, so they cannot drift from the tests.
+The reporter rebuilds the docs on every run, and the step text sits next to the code it describes. You write step text by hand: treat it like a code comment and update it in the same change as the behaviour or assertion. Steps can interpolate runtime values, and `story.json` / `story.code` attach structured data from the run that produced the report.
 
 ## Critical rules
 

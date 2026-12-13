@@ -114,7 +114,7 @@ After a full `pnpm test`, open `docs/user-stories.html` to see the generated sto
 - **`story.init(testInfo)`** — required to document a test; `testInfo` is the callback's second argument.
 - **Marker-only vs. callback** — marker-only keeps the test flat (state the step, then the code). A callback form (`await story.when('…', async ({ page }) => { … })`) also exists; pass fixtures into `story.init({ page }, testInfo)` to use it.
 - **`tags` / `ticket`** — categorise scenarios and link them to issues in the report.
-- **Living docs** — the documentation is regenerated from the actual run, so it can never drift from the tests.
+- **Living docs** — the reporter rebuilds the docs on every test run, and the step text sits next to the code it describes. You write step text by hand, so update it in the same change as the behaviour or assertion. Steps can interpolate runtime values, and `story.json` / `story.code` attach structured data from the run that produced the report.
 
 ## When to Use This Pattern
 
