@@ -2,6 +2,9 @@
 /**
  * Protected dashboard — same behavior as src/app/protected.html for Playwright tests.
  */
+import { href } from '../lib/url';
+
+const loginUrl = href('/login');
 ---
 <!DOCTYPE html>
 <html lang="en">
@@ -14,9 +17,9 @@
     <div id="app">
       <p>Checking auth…</p>
     </div>
-    <script is:inline>
+    <script define:vars={{ loginUrl }}>
       if (!localStorage.getItem('auth')) {
-        window.location.href = '/login';
+        window.location.href = loginUrl;
       } else {
         document.getElementById('app').innerHTML =
           '<h1>Dashboard</h1><p data-testid="dashboard-message">Welcome, ' +

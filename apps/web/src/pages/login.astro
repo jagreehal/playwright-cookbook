@@ -2,6 +2,9 @@
 /**
  * Login page — same behavior as src/app/login.html for Playwright tests.
  */
+import { href } from '../lib/url';
+
+const dashboardUrl = href('/protected');
 ---
 <!DOCTYPE html>
 <html lang="en">
@@ -22,7 +25,7 @@
         <button type="submit">Log in</button>
       </form>
     </main>
-    <script is:inline>
+    <script define:vars={{ dashboardUrl }}>
       const VALID_USERS = { testuser: 'password', admin: 'adminpass', alice: 'secret' };
 
       document.getElementById('login-form').addEventListener('submit', function (e) {
@@ -36,7 +39,7 @@
             errorEl.style.display = 'none';
             localStorage.setItem('auth', '1');
             localStorage.setItem('user', username);
-            window.location.href = '/protected';
+            window.location.href = dashboardUrl;
             return;
           }
           errorEl.textContent = 'Invalid username or password';
