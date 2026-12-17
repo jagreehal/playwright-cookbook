@@ -2,7 +2,7 @@
 name: build-tested-components
 description: >-
   Co-designs accessible markup with its tests: role-first selectors plus a
-  two-tier matrix (jsdom + Playwright/axe). Use this skill when building a
+  two-tier matrix (Vitest browser mode + Playwright/axe). Use this skill when building a
   component or feature with tests, hardening testability, or adding coverage.
   Do not use for locator priority alone (playwright-locators) or test-id
   policy (playwright-testid-strategy).
@@ -25,7 +25,7 @@ This skill produces two things together: an accessible component, and a thorough
 2. **Design the accessible surface first.** Before writing JSX, list how a user reaches each element: a button by its name, a field by its label, a region by its heading, a status by its live region. This list *is* your selector list.
 3. **Build with semantic elements.** Real `<button>`, `<form>`, `<label htmlFor>`, landmarks, `role="status"`/`"alert"`. Icon-only controls get `aria-label`.
 4. **Centralize selectors** in a component/page object so specs read as behaviour.
-5. **Write component-tier tests** (jsdom + Testing Library) covering the matrix.
+5. **Write component-tier tests** in Vitest Browser Mode covering the matrix. If the repo has Storybook, stories show states and tests own the claims (see "Stories and tests").
 6. **Write an e2e journey** plus an `axe` pass on the rendered surface.
 7. Validate: run both tiers and the type check (see below).
 
@@ -55,48 +55,90 @@ For each component, write a test for every row that applies. This is the checkli
 | **Keyboard** | tab order and Enter/Space/Escape work on interactive elements (real `<button>`/`<form>` give this for free; verify it) |
 | **Repeated items** | each row is selectable by a per-item accessible name, not by index; reorder doesn't break the query |
 | **Negative / a11y proof** | the role/label query that *should* find an element is asserted present — and against any "bad"/legacy markup, asserted **absent** (`queryByRole(...)` → `null`). This is the test that catches the accessibility regression a test id would hide. |
-| **Edge cases** | boundary props (zero items, long text, disabled, validation failure) render without breaking the contract |
+| **Edge cases** | boundary props (zero items, long text, disabled, validation failure) render without breaking the contract; a rule that holds for any input is a property |
 
 The negative/a11y proof row is the one base agents skip. Include it: it is what makes the suite catch the bug that matters.
 
-## Component-Tier Example (jsdom + Testing Library)
+## Component-Tier Example (Vitest Browser Mode)
 
-Fast, isolated, asserts whether a single query resolves. One behaviour per test.
+Run component tests in a real browser with Vitest Browser Mode and `vitest-browser-react` (or the package for your framework). The same Chromium the user runs gives you real focus, layout, CSS and events, which jsdom only simulates. If the repository already runs jsdom with Testing Library, keep its runner; the rules below still apply. One claim per test, so a red test names what broke.
 
 ```tsx
-import { render, screen } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
 import { expect, test, vi } from 'vitest'
+import { page } from 'vitest/browser'
+import { render } from 'vitest-browser-react'
 import { LoginForm } from './LoginForm'
+import { validUser } from './LoginForm.test-data'
 
 test('submits with the credentials a user could actually enter', async () => {
   const onSubmit = vi.fn()
-  render(<LoginForm onSubmit={onSubmit} />)
-  const user = userEvent.setup()
+  await render(<LoginForm onSubmit={onSubmit} />)
 
   // The selectors that find it also prove a user could.
-  await user.type(screen.getByLabelText('Email address'), 'jag@example.com')
-  await user.type(screen.getByLabelText('Password'), 'hunter2')
-  await user.click(screen.getByRole('button', { name: 'Sign in' }))
+  await page.getByLabelText('Email address').fill(validUser.email)
+  await page.getByLabelText('Password').fill(validUser.password)
+  await page.getByRole('button', { name: 'Sign in' }).click()
 
-  expect(onSubmit).toHaveBeenCalledWith({ email: 'jag@example.com', password: 'hunter2' })
+  expect(onSubmit).toHaveBeenCalledWith(validUser)
 })
 
 test('the error state is announced, not just shown', async () => {
-  render(<LoginForm onSubmit={() => { throw new Error('bad creds') }} />)
-  await userEvent.setup().click(screen.getByRole('button', { name: 'Sign in' }))
-  // role="alert" / role="status" — the test reads it the way a screen reader announces it.
-  expect(await screen.findByRole('alert')).toHaveTextContent(/invalid/i)
+  await render(<LoginForm onSubmit={() => { throw new Error('bad creds') }} />)
+
+  await page.getByRole('button', { name: 'Sign in' }).click()
+
+  // role="alert" / role="status": the test reads it the way a screen reader announces it.
+  await expect.element(page.getByRole('alert')).toMatchTextContent(/invalid/i)
 })
 ```
 
-When you also keep a deliberately broken variant, prove the role query fails against it — that failing assertion *is* the accessibility test:
+`expect.element` retries until the assertion holds, so there is no `findBy` and no manual wait. In Vitest 5, `toHaveTextContent` matches the whole text; use `toMatchTextContent` for part of it.
+
+When you also keep a deliberately broken variant, prove the role query fails against it. That failing lookup *is* the accessibility test:
 
 ```tsx
-render(<LoginFormBad />)
-expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull()  // it is a <div>
-expect(screen.queryByLabelText('Email address')).toBeNull()           // placeholder, not a label
+await render(<LoginFormBad />)
+await expect.element(page.getByRole('button', { name: 'Sign in' })).not.toBeInTheDocument() // it is a <div>
+await expect.element(page.getByLabelText('Email address')).not.toBeInTheDocument() // placeholder, not a label
 ```
+
+Render the real children. A `vi.mock` on a child component tests a tree that never runs in production and ties the test to which file imports which. A component that needs isolating takes its data and handlers as props.
+
+### When a rule holds for any input, state it as a property
+
+A named example checks one case. A property states a rule and lets fast-check search for a case that breaks it. Render inside `asyncProperty` and unmount before the next run; a few dozen runs in the browser take about a second:
+
+```tsx
+import { assert, asyncProperty, stringMatching } from 'fast-check'
+
+test('any failed call keeps its error text hidden until you open it', async () => {
+  await assert(
+    asyncProperty(stringMatching(/^[A-Z][a-z]{3,10}( [a-z]{2,10}){1,4}$/), async (errorText) => {
+      const screen = await render(<ToolCard state="error" errorText={errorText} />)
+
+      await expect.element(screen.getByText(errorText)).not.toBeVisible()
+      await screen.getByRole('button', { name: /error/i }).click()
+      await expect.element(screen.getByText(errorText)).toBeVisible()
+      await screen.unmount()
+    }),
+    { numRuns: 25 },
+  )
+})
+```
+
+A named test that only checks the text after the click passes when the details open by default; this property fails. Add `fast-check` to `optimizeDeps.include` in the browser test config, or Vite discovers it mid-run and reloads the page.
+
+### Stories and tests
+
+If the repository uses Storybook, split the work by file:
+
+| File | Holds | Never holds |
+|---|---|---|
+| `Thing.stories.tsx` | states a person opens; a `play` only to reach a state | `expect` |
+| `Thing.test.tsx` | every claim, and every step to reach its state | an import of the stories |
+| `Thing.test-data.ts` | the data the stories and the tests both use | assertions, test helpers |
+
+Keep test data out of the app with `no-restricted-imports` on `**/*.test-data` for every file that is not a story, a test or test data. The number of stories does not grow with the number of tests: a sidebar listing behaviours ("search ignores whitespace") is full of tests posing as stories.
 
 ## E2E-Tier Example (Playwright + axe)
 
@@ -127,7 +169,7 @@ axe and role queries catch **different** bugs — a placeholder satisfies axe's 
 ## Decision Rules: Which Tier
 
 - **Default a behaviour to the component tier.** It is faster, isolates one query, and shows a pass/fail in milliseconds. Most affordance/state/edge-case rows of the matrix live here.
-- **Promote to e2e** when the test needs a real browser: multi-page journeys, real focus/scroll/layout, third-party iframes, network, or an `axe` pass. One e2e journey per feature is usually enough; do not re-test every prop permutation in the browser.
+- **Promote to e2e** when the test needs the whole application: multi-page journeys, routing, page loads, third-party iframes, a real server, or an `axe` pass on the routed page. Focus, layout and keyboard on one component stay at the component tier, which already runs in a real browser. One e2e journey per feature is usually enough; do not re-test every prop permutation in the browser.
 - **Run axe once per surface** at the e2e tier, scoped with `.include(...)` to the component under test.
 
 ## Centralize Selectors
@@ -169,7 +211,10 @@ Name it by meaning, kebab-case: `checkout-primary-action`, not `btn-1` or `blue-
 | Index selectors (`add-2`, `nth(3)`) for repeated rows | breaks on reorder/reseed | per-item accessible name, or a stable-id test id |
 | `waitForTimeout` as sync | flaky, slow | web-first `await expect(...)` auto-waits |
 | `expect()` inside a page/component object | failures hide the real check | objects expose locators; specs assert |
-| Re-testing every prop in the browser | slow suite, duplicated coverage | props at the component tier, one journey at e2e |
+| Re-testing every prop in the e2e suite | slow suite, duplicated coverage | props at the component tier, one journey at e2e |
+| `vi.mock` on a child component | tests a tree that never ships | render real children; pass data and handlers as props |
+| `expect` inside a story's `play` | the catalogue becomes a test suite nobody reads as one | `play` reaches the state; the claim goes in `.test.tsx` |
+| A test that imports its stories | the test depends on Storybook setup and reads across files | share data through `*.test-data.ts`; the test takes its own steps |
 | Describing tests you never ran | unknown if it's green | run both tiers + typecheck, paste output |
 
 ## Validation
@@ -185,7 +230,9 @@ After building, prove it:
 
 Authoritative docs to verify specifics against (prefer these over blog posts):
 
-- Testing Library query priority and `getByRole`/`getByLabel`: <https://testing-library.com/docs/queries/about/#priority>.
+- Vitest Browser Mode: <https://vitest.dev/guide/browser/>.
+- Testing Library query priority and `getByRole`/`getByLabel` (the same priority applies to Vitest's locators): <https://testing-library.com/docs/queries/about/#priority>.
+- fast-check properties: <https://fast-check.dev/>.
 - Playwright locators and the `getByRole`-first model: <https://playwright.dev/docs/locators>.
 - Playwright web-first (auto-waiting) assertions: <https://playwright.dev/docs/test-assertions>.
 - `@axe-core/playwright` accessibility scanning: <https://playwright.dev/docs/accessibility-testing>.
