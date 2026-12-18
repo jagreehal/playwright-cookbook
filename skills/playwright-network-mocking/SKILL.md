@@ -134,18 +134,18 @@ For Stripe Elements specifically, run their test mode and let real requests thro
 
 ### Email verification
 
-Don't poll a real inbox. Mock the email send (verify the request was made) and the verification link click.
+Don't poll a real inbox. Mock the email send and read the link from the request. The page shows nothing for a sent email, so this is one of the few places where asserting on the request itself is right.
 
 ```ts
 let sentEmail: { to: string; subject: string; link: string } | null = null;
 
 await page.route('**/api/email/send', route => {
   sentEmail = route.request().postDataJSON();
-  route.fulfill({ status: 200, json: { ok: true } });
+  return route.fulfill({ status: 200, json: { ok: true } });
 });
 
-// later
-expect(sentEmail).toMatchObject({ to: 'user@test.dev', subject: /verify/i });
+// later, after the page has shown its "check your inbox" message
+expect(sentEmail).toMatchObject({ to: 'user@test.dev', subject: expect.stringMatching(/verify/i) });
 await page.goto(sentEmail!.link);
 ```
 
@@ -174,6 +174,42 @@ mockThirdParties: [
 ```
 
 Note `context.route()` rather than `page.route()`: it applies to every page in every context this fixture touches.
+
+Put the happy-path answers in the fixture and let a test add its own error or variant with `page.route()`. A page route always answers before a context route, and within one level the route registered last answers first. So the test's route wins and the fixture's stays the default for everything else.
+
+## Fail on Requests Nobody Described
+
+A request with no route goes to the real network, and the test passes until that server is slow or down. For each host you mock, register a catch-all first that records and aborts, then the specific routes after it. They are registered later, so they answer first; anything else for that host lands in the catch-all.
+
+Put the catch-all in the fixture, on the context. A catch-all registered with `page.route()` would answer before every context route, including the fixture's happy path.
+
+```ts
+mockRates: [
+  async ({ context }, use) => {
+    const unhandled: string[] = [];
+
+    await context.route('**/api.thirdparty.com/**', route => {
+      unhandled.push(route.request().url());
+      return route.abort('blockedbyclient');
+    });
+    await context.route('**/api.thirdparty.com/v1/rates', route => route.fulfill({ json: rates }));
+
+    await use();
+    expect(unhandled).toEqual([]);   // fails the test that made the call
+  },
+  { auto: true },
+],
+```
+
+This covers one host. For a whole journey, HAR replay with `notFound: 'abort'` (below) is the strict version.
+
+## Assert the Outcome, Not the Request
+
+Write a route from the server's side: when this request arrives, answer as the server would. To check that the app sends the right body or header, make the route reject a bad one (a 400, a 401, the 409 in Conditional Routing above) and assert what the user sees. A test that reads `postDataJSON()` and asserts on it checks how the app is written, and still passes when the page ignores the answer.
+
+Assert on the request only for one-way calls with no visible result, such as analytics or the email send above.
+
+If the repository also mocks with MSW for component tests or stories, share the payload builders between the MSW handlers and these routes, so both describe the same server.
 
 ## HAR Record and Replay
 
@@ -239,6 +275,8 @@ Mocking the network gets you most of the way to deterministic tests. The other s
 | HAR captured against staging, replayed against production | Subtle drift between captured and live responses | Re-record when the API changes |
 | Inline mock setup at the top of every test | Repeated noise | Auto-fixture for cross-cutting mocks; per-test for case-specific |
 | Mocking after `page.goto()` | The first request already fired | Set routes before navigation |
+| Asserting on an intercepted request when the page shows the outcome | Tests how the app is written; passes even if the page ignores the response | Make the route reject a bad request as the server would and assert what the user sees |
+| No catch-all for a mocked third party | An unmocked call reaches the real network and the test depends on it | Register a record-and-abort catch-all first, on the context in the fixture; assert it stayed empty |
 | Stringifying JSON manually | Easy to forget content-type, easy to typo | Use the `json:` shortcut |
 | Mocking response shape that diverges from production | Tests pass on a fictional API | Generate mock fixtures from real responses; review when API changes |
 | One shared fixture is the only evidence of a contract, reused by every tier | Shared fixtures stop drift *between* tiers, but can leave every tier agreeing on the same wrong protocol, with nothing failing when the real upstream changes | Keep one independent check against the real boundary (a tagged live smoke test, a provider-verified contract test, or a periodic re-record with review) sized to the risk |
